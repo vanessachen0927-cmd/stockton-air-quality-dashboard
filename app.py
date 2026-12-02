@@ -8,6 +8,7 @@ import streamlit as st
 from datetime import date
 from predictor import predict as predict_live, MODELS
 from data_access import read_measurements, database_enabled
+from autocorrelation_analysis import hourly_autocorrelation, block_bootstrap_sites, residual_acf
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / 'data'
@@ -103,7 +104,7 @@ m2.metric('Backyards selected', len(selected_sites))
 m3.metric('Matched mean difference', f'{valid.difference.mean():+.2f}' if n_samples else 'N/A', help='Backyard minus CARB; ppb for ozone, µg/m³ for PM2.5')
 m4.metric('Days with matched observations', f'{n_days:,}')
 
-overview, comparison, patterns, prediction, quality = st.tabs(['📈 Overview','⚖️ Backyard vs CARB','🕒 Time patterns','🤖 ML predictions','🔍 Data quality'])
+overview, comparison, patterns, autocorrelation, prediction, quality = st.tabs(['📈 Overview','⚖️ Backyard vs CARB','🕒 Time patterns','🔬 Autocorrelation','🤖 ML predictions','🔍 Data quality'])
 
 with overview:
     st.subheader('Daily concentration trends')
@@ -189,6 +190,68 @@ with patterns:
         st.plotly_chart(fig,use_container_width=True)
         st.caption('These are descriptive patterns. Uneven monitoring coverage can affect seasonal or weekday averages.')
 
+with autocorrelation:
+    st.subheader('Autocorrelation-aware research diagnostics')
+    st.info('We do not remove natural autocorrelation. We measure it and use temporal blocks to estimate the uncertainty of backyard–CARB differences. These methods do NOT retroactively validate or retrain the saved machine-learning models.')
+    st.markdown('**1. Observed autocorrelation of matched-hour differences**')
+    st.caption('Each lag compares readings exactly that many hours apart. Missing timestamps are not compressed. Correlation near +1 indicates persistence; residual dependence may remain after adjusting for calendar patterns.')
+    if valid.empty:
+        st.warning('No matched backyard–CARB measurements in the selected dates.')
+    else:
+        acf_frames = []
+        for site, frame in valid.groupby('site'):
+            ac = hourly_autocorrelation(frame, 'difference')
+            ac['site'] = site
+            acf_frames.append(ac)
+        if acf_frames:
+            acf_table = pd.concat(acf_frames, ignore_index=True)
+            fig = px.line(acf_table, x='lag_hours', y='correlation', color='site', markers=True, title='Backyard − CARB difference: exact-hour autocorrelation')
+            fig.add_hline(y=0, line_dash='dash', line_color='gray')
+            fig.update_layout(xaxis_title='Lag (hours)', yaxis_title='Pearson autocorrelation')
+            st.plotly_chart(fig, use_container_width=True)
+            st.dataframe(acf_table.round(3), hide_index=True, use_container_width=True)
+            st.download_button('Download autocorrelation table', acf_table.to_csv(index=False), 'stockton_difference_autocorrelation.csv', 'text/csv')
+        st.markdown('**2. Block-bootstrap uncertainty for backyard–CARB differences**')
+        block_days = st.select_slider('Calendar-day block length', options=[7, 14, 28], value=14, help='Longer blocks preserve more temporal dependence but can leave fewer independent blocks; compare the results across lengths.')
+        @st.cache_data(show_spinner=False)
+        def cached_site_bootstrap(differences, days):
+            return block_bootstrap_sites(differences, block_days=days, repeats=600, seed=42)
+        with st.spinner('Estimating uncertainty with consecutive day blocks...'):
+            adjusted = cached_site_bootstrap(valid[['dt_utc','site','difference']], block_days)
+        if not adjusted.empty:
+            st.caption('Statistic: mean of observed UTC daily matched-hour differences; each observed day contributes equally. Percentile 95% bootstrap intervals are exploratory, conditional on data availability. Confidence intervals do not account for sensor-calibration bias or all seasonal confounding.')
+            fig = go.Figure()
+            show = adjusted.dropna(subset=['ci_low','ci_high']).copy()
+            if not show.empty:
+                fig.add_trace(go.Scatter(x=show['mean_daily_difference'], y=show['site'], mode='markers', name='Estimated daily mean', error_x=dict(type='data', symmetric=False, array=(show['ci_high']-show['mean_daily_difference']).clip(lower=0), arrayminus=(show['mean_daily_difference']-show['ci_low']).clip(lower=0))))
+                fig.add_vline(x=0, line_dash='dash', line_color='gray')
+                fig.update_layout(xaxis_title='Backyard − CARB (' + ('ppb' if target==O3 else 'µg/m³') + ')', yaxis_title='', title='Daily difference with exploratory 95% block-bootstrap intervals')
+                st.plotly_chart(fig, use_container_width=True)
+            st.dataframe(adjusted.round(3), hide_index=True, use_container_width=True)
+            st.download_button('Download block-bootstrap results', adjusted.to_csv(index=False), 'stockton_block_bootstrap.csv', 'text/csv')
+            st.warning('Do not treat the approximate bootstrap tail areas as publication-ready p-values. Intervals are sensitive to block length and uneven site coverage. Formal site-to-site tests, multiplicity adjustment, and seasonality controls remain future work.')
+    st.divider()
+    st.markdown('**3. Residual autocorrelation in our saved ML holdout predictions**')
+    stored_predictions = load_predictions()
+    if stored_predictions.empty or not {'site','target','prediction','model'}.issubset(stored_predictions.columns):
+        st.info('Saved test prediction rows are unavailable for residual ACF analysis.')
+    else:
+        model_names = sorted(stored_predictions.loc[stored_predictions.pollutant_key == target, 'model'].dropna().unique().tolist())
+        if model_names:
+            checked_model = st.selectbox('Stored prediction model for residual check', model_names, index=model_names.index('HistGradientBoosting') if 'HistGradientBoosting' in model_names else 0)
+            residuals = residual_acf(stored_predictions, target, checked_model)
+            if not residuals.empty:
+                residuals = residuals.loc[residuals.site.isin(selected_sites)]
+                fig = px.line(residuals, x='lag_hours', y='correlation', color='site', markers=True, title='Held-out prediction error autocorrelation by site')
+                fig.add_hline(y=0, line_dash='dash', line_color='gray')
+                fig.update_layout(xaxis_title='Lag (hours)', yaxis_title='Error autocorrelation')
+                st.plotly_chart(fig, use_container_width=True)
+                st.dataframe(residuals.round(3), hide_index=True, use_container_width=True)
+                st.caption('This assesses temporal structure in the SAVED holdout prediction errors; it does not retrain the model or replace chronological holdout with rolling cross-validation.')
+        else:
+            st.info('No saved model predictions available for this pollutant.')
+    st.markdown('**Interpretation:** Significant site differences and strong ML performance are separate claims. This tab improves diagnostic transparency; rolling time-series cross-validation and independent sensor calibration checks are still needed before stronger prediction claims.')
+
 with prediction:
     st.subheader('Interactive backyard prediction')
     st.write('Use the previously trained, saved **Histogram Gradient Boosting** models to estimate concentrations for one of the 10 monitored backyards. These are fitted predictions, not regulatory measurements or forecasts.')
@@ -224,7 +287,8 @@ with prediction:
                 st.dataframe(feature_row, use_container_width=True, hide_index=True)
                 st.caption('CARB is shown in model units (ppb for O₃; µg/m³ for PM2.5).')
     st.divider()
-    st.subheader('Out-of-time machine learning evaluation')
+    st.subheader('Historical out-of-time machine learning evaluation — preliminary')
+    st.warning('Scores below are from an earlier single chronological holdout. They have not yet been re-evaluated with rolling/blocked cross-validation; autocorrelation diagnostics in the research tab do not correct these R² values.')
     predictions = load_predictions()
     scores = load_scores()
     if predictions.empty or scores.empty:
