@@ -154,78 +154,88 @@ with comparison:
         fig.update_layout(xaxis_title=f'Backyard − CARB ({"ppb" if target==O3 else "µg/m³"})', yaxis_title='', coloraxis_showscale=False)
         st.plotly_chart(fig, use_container_width=True)
         st.dataframe(stats.rename(columns={'site':'Site','mean_difference':'Mean difference','median_difference':'Median difference','matched_hours':'Matched hours','paired_days':'Paired days'}).round(2), hide_index=True, use_container_width=True)
-        st.subheader('CARB versus backyard scatterplot')
-        st.caption('Choose one backyard by default to avoid thousands of overlapping colored dots. Switch to density mode to see where repeated measurements concentrate.')
-        st.caption('Scatterplot version: **clarity-v2 (2026-12-02)**')
-        graph_mode = st.radio(
-            'How to display the observations',
-            ['One site — clear dots', 'One site — density heatmap', 'Separate panels by site', 'All sites — overview'],
-            horizontal=True, key='scatter_graph_mode_v2'
-        )
-        site_choice = st.selectbox('Site to inspect', selected_sites,
-                                   index=selected_sites.index('Site02') if 'Site02' in selected_sites else 0,
-                                   key='scatter_site_choice_v2')
-        one_site = graph_mode.startswith('One site')
-        shown = valid.loc[valid.site == site_choice].copy() if one_site else valid.copy()
-        # Limit plot load, not scientific calculations. Deterministic per-site sample.
-        sample = pd.concat([
-            group.sample(n=min(800 if not one_site else 2500, len(group)), random_state=42)
-            for _, group in shown.groupby('site', sort=True)
-        ], ignore_index=True)
-        visible_palette = {
-            'Site01':'#F5A65B','Site02':'#5CA9FF','Site03':'#F56B74',
-            'Site04':'#B58CFF','Site05':'#5CE0C0','Site06':'#F6D75A',
-            'Site07':'#F38BCB','Site08':'#97D65A','Site09':'#D5A68B',
-            'Site10':'#85D6E7'
-        }
-        max_xy = float(sample[[carb_col, target]].max().max())
-        max_xy = max(1.0, max_xy * 1.03)
-        if graph_mode == 'One site — density heatmap':
-            fig = px.density_heatmap(
-                shown, x=carb_col, y=target, nbinsx=55, nbinsy=55,
-                color_continuous_scale='Viridis', height=600,
-                labels={'count':'Matched hours'}, title=f'{site_choice}: observation density'
+        st.subheader('CARB versus backyard — clear site comparison')
+        st.caption('Summarize all matched hours in CARB concentration bins. The blue median line and shaded 10th–90th percentile range are easier to interpret than thousands of overlapping dots.')
+        st.caption('Chart version: **clarity-v3 (2026-12-02)**')
+        inspect_site = st.selectbox('Backyard site', selected_sites,
+            index=selected_sites.index('Site02') if 'Site02' in selected_sites else 0,
+            key='clear_scatter_site_v3')
+        display_mode = st.radio('Display',
+            ['Median trend + range', 'Sampled raw observations'],
+            horizontal=True, key='clear_scatter_mode_v3')
+        site_obs = valid.loc[valid.site == inspect_site, [carb_col, target, 'dt_utc']].dropna().copy()
+        if site_obs.empty:
+            st.info('No matching observations for this site and period.')
+        else:
+            site_obs = site_obs.sort_values('dt_utc')
+            unit_label = 'ppb' if target == O3 else 'µg/m³'
+            plot_max = max(1., float(site_obs[[carb_col,target]].quantile(.995).max()) * 1.07)
+            site_color = '#5CA9FF'
+            fig = go.Figure()
+            if display_mode == 'Median trend + range':
+                # Equal-width CARB bins; no model fitting and no artificial adjustment.
+                bin_width = 5. if target == O3 else 3.
+                grouped = site_obs.copy()
+                grouped['bin_left'] = np.floor(grouped[carb_col] / bin_width) * bin_width
+                grouped = grouped.groupby('bin_left', as_index=False).agg(
+                    n=(target, 'size'), median=(target, 'median'),
+                    p10=(target, lambda x: x.quantile(.10)),
+                    p90=(target, lambda x: x.quantile(.90))
+                )
+                grouped = grouped.loc[grouped.n >= 25].sort_values('bin_left')
+                grouped['bin_center'] = grouped.bin_left + bin_width / 2
+                if len(grouped) >= 2:
+                    fig.add_trace(go.Scatter(
+                        x=grouped.bin_center, y=grouped.p90, mode='lines',
+                        line=dict(width=0), hoverinfo='skip', showlegend=False
+                    ))
+                    fig.add_trace(go.Scatter(
+                        x=grouped.bin_center, y=grouped.p10, mode='lines',
+                        line=dict(width=0), fill='tonexty',
+                        fillcolor='rgba(92,169,255,0.20)',
+                        name='Middle 80% of measurements', hoverinfo='skip'
+                    ))
+                    fig.add_trace(go.Scatter(
+                        x=grouped.bin_center, y=grouped['median'], mode='lines+markers',
+                        line=dict(color=site_color, width=3),
+                        marker=dict(color=site_color, size=7),
+                        name=f'{inspect_site} median',
+                        customdata=grouped[['n','bin_left']].to_numpy(),
+                        hovertemplate='CARB bin: %{customdata[1]:.0f}–' + str(bin_width) +
+                                      ' above starting value<br>Backyard median: %{y:.1f}<br>Hours: %{customdata[0]:.0f}<extra></extra>'
+                    ))
+                    st.caption(f'Each bin spans {bin_width:g} {unit_label} of CARB concentration; only bins with at least 25 matched hours are shown. The shaded band describes variation, not a confidence interval.')
+                else:
+                    st.warning('Too few populated CARB bins for a trend. Try a wider date range.')
+            else:
+                sample_size = min(400, len(site_obs))
+                dots = site_obs.sample(n=sample_size, random_state=42)
+                fig.add_trace(go.Scattergl(
+                    x=dots[carb_col], y=dots[target], mode='markers',
+                    marker=dict(size=6, color=site_color, opacity=0.65),
+                    name=f'{inspect_site}: sampled readings',
+                    text=dots.dt_utc.astype(str),
+                    hovertemplate='CARB: %{x:.1f}<br>Backyard: %{y:.1f}<br>%{text}<extra></extra>'
+                ))
+                st.caption(f'Showing {sample_size:,} randomly sampled observations out of {len(site_obs):,}. The full dataset is still used in the statistical analysis.')
+            fig.add_trace(go.Scatter(
+                x=[0, plot_max], y=[0, plot_max], mode='lines',
+                name='Equal readings (y = x)',
+                line=dict(color='#D3D9E2', width=2, dash='dash'),
+                hoverinfo='skip'
+            ))
+            fig.update_layout(
+                height=550, template='plotly_dark',
+                xaxis=dict(title=f'CARB concentration ({unit_label})', rangemode='tozero',
+                           range=[0,plot_max], showgrid=True, gridcolor='rgba(255,255,255,0.12)'),
+                yaxis=dict(title=f'{inspect_site} concentration ({unit_label})', rangemode='tozero',
+                           range=[0,plot_max], showgrid=True, gridcolor='rgba(255,255,255,0.12)'),
+                legend=dict(orientation='h', y=1.13, x=0),
+                margin=dict(l=50, r=25, t=85, b=45),
+                font=dict(size=13)
             )
-            fig.update_layout(coloraxis_colorbar_title='Count')
-            # Density chart uses ALL observations from the chosen site.
-        else:
-            ctrl1,ctrl2 = st.columns(2)
-            with ctrl1:
-                dot_size = st.slider('Dot size', 3, 11, 5, key='scatter_size_v2')
-            with ctrl2:
-                dot_opacity = st.slider('Dot opacity', 0.25, 1.0, 0.75, step=0.05, key='scatter_opacity_v2')
-            options = dict(
-                data_frame=sample,x=carb_col,y=target,color='site',
-                category_orders={'site': SITE_ORDER},color_discrete_map=visible_palette,
-                render_mode='webgl',opacity=dot_opacity,hover_data=['dt_utc']
-            )
-            if graph_mode == 'Separate panels by site':
-                options.update(facet_col='site',facet_col_wrap=2,
-                               height=max(580,280*((sample.site.nunique()+1)//2)))
-            fig=px.scatter(**options)
-            fig.update_traces(marker=dict(size=dot_size,line=dict(width=0)))
-            if graph_mode == 'Separate panels by site':
-                fig.for_each_annotation(lambda a: a.update(text=a.text.replace('site=','')))
-        # The identity reference is an explanatory guide, not a fitted regression.
-        if graph_mode != 'Separate panels by site':
-            fig.add_shape(type='line',x0=0,y0=0,x1=max_xy,y1=max_xy,
-                          line=dict(color='white',width=2,dash='dash'),opacity=0.75)
-        else:
-            fig.update_xaxes(matches=None)
-            fig.update_yaxes(matches=None)
-        fig.update_layout(
-            xaxis_title='CARB concentration (' + ('ppb' if target==O3 else 'µg/m³') + ')',
-            yaxis_title='Backyard concentration (' + ('ppb' if target==O3 else 'µg/m³') + ')',
-            legend_title_text='Backyard site',
-            height=620 if graph_mode != 'Separate panels by site' else fig.layout.height,
-            margin=dict(l=35,r=20,t=55,b=45),font=dict(size=13)
-        )
-        st.plotly_chart(fig, use_container_width=True)
-        if graph_mode == 'One site — density heatmap':
-            st.caption(f'Using all {len(shown):,} matched measurements for {site_choice}; darker/lighter density indicates frequency, not pollution magnitude.')
-        else:
-            st.caption(f'Displaying {len(sample):,} sampled points ({len(shown):,} underlying matched measurements). These are raw measured concentrations, not autocorrelation-corrected values.')
-        st.caption('The dashed equality line represents backyard = CARB. Differences may reflect calibration, placement, weather or local conditions; the scatterplot alone does not establish statistical significance.')
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption('The dashed line indicates identical CARB and backyard measurements. Values above it mean the backyard reading is higher. Site-specific differences may reflect location, calibration, weather, or sensor placement.')
 
 with patterns:
     st.subheader('Pollution patterns by time')
