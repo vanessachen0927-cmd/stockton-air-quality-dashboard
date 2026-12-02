@@ -155,13 +155,50 @@ with comparison:
         st.plotly_chart(fig, use_container_width=True)
         st.dataframe(stats.rename(columns={'site':'Site','mean_difference':'Mean difference','median_difference':'Median difference','matched_hours':'Matched hours','paired_days':'Paired days'}).round(2), hide_index=True, use_container_width=True)
         st.subheader('CARB versus backyard scatterplot')
-        sample = valid.sample(n=min(8000,len(valid)), random_state=42) if len(valid) > 8000 else valid
-        fig = px.scatter(sample, x=carb_col, y=target, color='site', opacity=.4, render_mode='webgl')
-        max_xy = max(sample[[carb_col,target]].max())
-        fig.add_trace(go.Scatter(x=[0,max_xy],y=[0,max_xy],mode='lines',line=dict(color='gray',dash='dash'),name='Equal readings'))
-        fig.update_layout(xaxis_title='CARB concentration', yaxis_title='Backyard concentration')
+        st.caption('Each dot is a matched-hour observation. The dashed line means equal CARB and backyard concentrations. Use the display controls to reveal overlapping observations.')
+        graph_mode = st.radio('View', ['All sites together', 'Separate panels by site'], horizontal=True, key='scatter_graph_mode')
+        ctrl1, ctrl2 = st.columns(2)
+        with ctrl1:
+            scatter_size = st.slider('Dot size', min_value=3, max_value=12, value=6, key='scatter_dot_size')
+        with ctrl2:
+            scatter_opacity = st.slider('Dot opacity', min_value=0.2, max_value=1.0, value=0.8, step=0.1, key='scatter_opacity')
+        # Cap points per site rather than sampling globally so rare sites remain visible.
+        sample = pd.concat([
+            group.sample(n=min(1600, len(group)), random_state=42)
+            for _, group in valid.groupby('site', sort=True)
+        ], ignore_index=True)
+        visible_palette = {
+            'Site01':'#F5A65B', 'Site02':'#5CA9FF', 'Site03':'#F56B74',
+            'Site04':'#B58CFF', 'Site05':'#5CE0C0', 'Site06':'#F6D75A',
+            'Site07':'#F38BCB', 'Site08':'#97D65A', 'Site09':'#D5A68B',
+            'Site10':'#85D6E7'
+        }
+        figure_args = dict(
+            data_frame=sample, x=carb_col, y=target, color='site',
+            opacity=scatter_opacity, color_discrete_map=visible_palette,
+            category_orders={'site': SITE_ORDER}, render_mode='webgl',
+            hover_data={'dt_utc': True, 'site': True}
+        )
+        if graph_mode == 'Separate panels by site':
+            figure_args.update(facet_col='site', facet_col_wrap=2, height=max(520, 255*((sample.site.nunique()+1)//2)))
+        fig = px.scatter(**figure_args)
+        fig.update_traces(marker=dict(size=scatter_size, line=dict(width=0.3, color='rgba(255,255,255,0.55)')))
+        max_xy = float(sample[[carb_col,target]].max().max()) if not sample.empty else 1.
+        if graph_mode == 'All sites together':
+            fig.add_trace(go.Scatter(x=[0,max_xy], y=[0,max_xy], mode='lines',
+                line=dict(color='rgba(255,255,255,0.8)', width=2, dash='dash'),
+                name='Equal readings', hoverinfo='skip'))
+        fig.update_layout(
+            xaxis_title='CARB concentration (' + ('ppb' if target == O3 else 'µg/m³') + ')',
+            yaxis_title='Backyard concentration (' + ('ppb' if target == O3 else 'µg/m³') + ')',
+            legend_title_text='Monitoring site',
+            height=570 if graph_mode == 'All sites together' else fig.layout.height,
+            font=dict(size=13), margin=dict(l=45,r=25,t=50,b=50)
+        )
+        if graph_mode == 'Separate panels by site':
+            fig.for_each_annotation(lambda annotation: annotation.update(text=annotation.text.replace('site=', '')))
         st.plotly_chart(fig, use_container_width=True)
-        st.caption('Plot may be subsampled for speed. Differences may reflect sensor calibration, placement, weather, or neighborhood conditions; they do not prove geographic causation.')
+        st.caption(f'Showing {len(sample):,} matched observations (up to 1,600 sampled per site for responsiveness). Points remain unadjusted measured values. Differences may reflect sensor calibration, placement, weather, or neighborhood conditions; they do not prove geographic causation.')
 
 with patterns:
     st.subheader('Pollution patterns by time')
