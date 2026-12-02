@@ -1,0 +1,33 @@
+pollutant,period,model,lag_hours,median_site_residual_acf,site_fold_count
+O3_ppb,Earlier CV windows,CARB direct,1,0.9016,25
+O3_ppb,Earlier CV windows,CARB direct,24,0.8752,25
+O3_ppb,Earlier CV windows,GB + lagged CARB,1,0.7289,25
+O3_ppb,Earlier CV windows,GB + lagged CARB,24,0.6920,25
+O3_ppb,Earlier CV windows,Gradient Boosting,1,0.7488,25
+O3_ppb,Earlier CV windows,Gradient Boosting,24,0.6713,25
+O3_ppb,Earlier CV windows,Ridge,1,0.8152,25
+O3_ppb,Earlier CV windows,Ridge,24,0.7813,25
+O3_ppb,Final holdout,CARB direct,1,0.8892,9
+O3_ppb,Final holdout,CARB direct,24,0.7943,9
+O3_ppb,Final holdout,GB + lagged CARB,1,0.7751,9
+O3_ppb,Final holdout,GB + lagged CARB,24,0.6654,9
+O3_ppb,Final holdout,Gradient Boosting,1,0.8118,9
+O3_ppb,Final holdout,Gradient Boosting,24,0.6974,9
+O3_ppb,Final holdout,Ridge,1,0.8429,9
+O3_ppb,Final holdout,Ridge,24,0.8161,9
+PM25_ug_m3,Earlier CV windows,CARB direct,1,0.4790,26
+PM25_ug_m3,Earlier CV windows,CARB direct,24,0.1215,26
+PM25_ug_m3,Earlier CV windows,GB + lagged CARB,1,0.7743,26
+PM25_ug_m3,Earlier CV windows,GB + lagged CARB,24,0.2632,26
+PM25_ug_m3,Earlier CV windows,Gradient Boosting,1,0.5457,26
+PM25_ug_m3,Earlier CV windows,Gradient Boosting,24,0.1949,26
+PM25_ug_m3,Earlier CV windows,Ridge,1,0.5290,26
+PM25_ug_m3,Earlier CV windows,Ridge,24,0.1564,26
+PM25_ug_m3,Final holdout,CARB direct,1,0.7623,8
+PM25_ug_m3,Final holdout,CARB direct,24,0.4879,8
+PM25_ug_m3,Final holdout,GB + lagged CARB,1,0.8031,8
+PM25_ug_m3,Final holdout,GB + lagged CARB,24,0.3634,8
+PM25_ug_m3,Final holdout,Gradient Boosting,1,0.7874,8
+PM25_ug_m3,Final holdout,Gradient Boosting,24,0.4725,8
+PM25_ug_m3,Final holdout,Ridge,1,0.8270,8
+PM25_ug_m3,Final holdout,Ridge,24,0.5785,8
