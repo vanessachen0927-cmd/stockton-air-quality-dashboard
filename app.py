@@ -68,6 +68,7 @@ max_date = all_data['dt_utc'].max().date()
 st.title('🌿 Stockton Backyard Air Quality')
 st.caption('Data source: ' + ('PostgreSQL' if database_enabled() else 'Sanitized CSV'))
 st.caption('Comparing 10 residential monitoring sites with the central CARB station • Exploratory environmental research')
+st.caption('Research update: chronological ML validation results are available below; original raw observations remain unchanged.')
 with st.sidebar:
     st.header('Filters')
     pollutant_label = st.radio('Pollutant', list(POLLUTANTS.keys()))
@@ -252,6 +253,35 @@ with autocorrelation:
             st.info('No saved model predictions available for this pollutant.')
     st.markdown('**Interpretation:** Significant site differences and strong ML performance are separate claims. This tab improves diagnostic transparency; rolling time-series cross-validation and independent sensor calibration checks are still needed before stronger prediction claims.')
 
+with st.expander('📊 Time-series ML validation — shared cutoff, blocked windows', expanded=False):
+    st.markdown('### Chronological model validation on observed Stockton data')
+    st.caption('Research evaluation runs: common cutoff 2025-09-30 UTC, three 45-day validation windows, 24-hour excluded gap before each validation window, and a later final holdout. All sites sharing a timestamp stay together.')
+    tscv_path = DATA / 'tscv_scores.csv'
+    if not tscv_path.exists():
+        st.info('The new validation report is not published yet.')
+    else:
+        tscv = pd.read_csv(tscv_path)
+        filtered = tscv.loc[tscv.pollutant == target].copy()
+        display_metric = st.selectbox('Validation metric', ['test_R2', 'test_MAE', 'test_RMSE'], key='tscv_metric')
+        cv = filtered.loc[filtered.fold != 'Final holdout']
+        if not cv.empty:
+            fig = px.line(cv, x='fold', y=display_metric, color='model', markers=True,
+                          category_orders={'fold':['CV 1','CV 2','CV 3']},
+                          title='Earlier validation periods — compare time dependence')
+            st.plotly_chart(fig, use_container_width=True)
+        st.dataframe(filtered[['fold','model','train_R2','test_R2','test_MAE','test_RMSE','train_rows','test_rows']].round(3),
+                     use_container_width=True, hide_index=True)
+        st.download_button('Download model validation results', filtered.to_csv(index=False),
+                           'time_series_validation_scores.csv', 'text/csv')
+        holdout = filtered.loc[filtered.fold == 'Final holdout']
+        if not holdout.empty:
+            st.markdown('**Final holdout (separate from earlier validation folds)**')
+            st.dataframe(holdout[['model','test_R2','test_MAE','test_RMSE']].round(3),
+                         hide_index=True, use_container_width=True)
+        st.warning('The strongest final-window model was identified after exploring these results; it has NOT been independently confirmed on another untouched dataset. Some PM2.5 earlier validation windows have negative R². Do not use the highest R² alone as evidence of broad generalization.')
+        st.caption('Models compared: CARB reading used directly, Ridge, HistGradientBoosting on CARB/calendar/site, and HistGradientBoosting with CARB 1h/24h lags and a trailing six-hour mean. The stored live predictor still uses the historical fitted model and does not accept lag inputs.')
+        st.caption('Method: each fold re-fits the estimator only on earlier data, excludes the 24 hours before testing, uses identical common clock cutoffs across both pollutants, and evaluates known backyard sites. Source: time_series_validation.py; output: data/tscv_scores.csv.')
+
 with prediction:
     st.subheader('Interactive backyard prediction')
     st.write('Use the previously trained, saved **Histogram Gradient Boosting** models to estimate concentrations for one of the 10 monitored backyards. These are fitted predictions, not regulatory measurements or forecasts.')
@@ -287,7 +317,7 @@ with prediction:
                 st.dataframe(feature_row, use_container_width=True, hide_index=True)
                 st.caption('CARB is shown in model units (ppb for O₃; µg/m³ for PM2.5).')
     st.divider()
-    st.subheader('Historical out-of-time machine learning evaluation — preliminary')
+    st.subheader('Historical saved-model evaluation — preliminary')
     st.warning('Scores below are from an earlier single chronological holdout. They have not yet been re-evaluated with rolling/blocked cross-validation; autocorrelation diagnostics in the research tab do not correct these R² values.')
     predictions = load_predictions()
     scores = load_scores()
