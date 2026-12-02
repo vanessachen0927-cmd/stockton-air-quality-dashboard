@@ -1,7 +1,10 @@
 """Reproduce the saved Gradient Boosting models from the raw monitoring CSV.
 
 Run: python train_models.py
-The script overwrites models/ files and reports a chronologically held-out test score.
+WARNING: The script overwrites the historical models/ files. It uses a shared
+UTC calendar cutoff and excludes 24 hours immediately before testing; run
+this deliberately, not as part of dashboard startup. For cross-validated
+scores without replacing saved models, see time_series_validation.py.
 """
 from pathlib import Path
 import joblib
@@ -14,6 +17,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, r2_score
 from predictor import MODELS, FEATURES
+from time_series_validation import shared_cutoff
 
 root = Path(__file__).resolve().parent
 d = pd.read_csv(root / 'data' / 'All_data_combined_long_041226.csv')
@@ -26,13 +30,16 @@ for key, values, period in [('hour',t.hour,24),('dow',t.dayofweek,7),('doy',t.da
     backyard[f'{key}_sin'] = np.sin(2*np.pi*values/period)
     backyard[f'{key}_cos'] = np.cos(2*np.pi*values/period)
 
+backyard_for_cutoff = backyard.rename(columns={'dt': 'dt_utc'})
+cutoff = shared_cutoff(backyard_for_cutoff)
+print(f'Shared UTC train/test cutoff: {cutoff}')
+
 (root / 'models').mkdir(exist_ok=True)
 for target, carb_col, scale in [('O3_ppm','carb_o3',1000),('PM25_ug_m3','carb_pm',1)]:
     v = backyard.loc[backyard[target].notna() & backyard[carb_col].notna()].copy()
     v['carb'] = v[carb_col] * scale
     v['target'] = v[target] * scale
-    cutoff = v['dt'].quantile(.8)
-    train, test = v[v.dt < cutoff], v[v.dt >= cutoff]
+    train, test = v[v.dt < cutoff - pd.Timedelta(hours=24)], v[v.dt >= cutoff]
     test = test[test.site.isin(train.site.unique())]
     transformer = ColumnTransformer([
         ('num', SimpleImputer(strategy='median'), [c for c in FEATURES if c != 'site']),
