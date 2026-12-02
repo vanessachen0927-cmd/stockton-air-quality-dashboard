@@ -16,7 +16,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, r2_score
-from predictor import MODELS, FEATURES
+from predictor import MODEL_FILES, FEATURES
 from time_series_validation import shared_cutoff
 
 root = Path(__file__).resolve().parent
@@ -54,4 +54,4 @@ for target, carb_col, scale in [('O3_ppm','carb_o3',1000),('PM25_ug_m3','carb_pm
     yhat = pipe.predict(test[FEATURES])
     print(f'{target}: cutoff={cutoff}, rows train={len(train):,}, test={len(test):,}, '
           f'MAE={mean_absolute_error(test.target,yhat):.3f}, R²={r2_score(test.target,yhat):.3f}')
-    joblib.dump(pipe, root/'models'/MODELS[target])
+    joblib.dump(pipe, root/'models'/MODEL_FILES[target])
