@@ -201,8 +201,7 @@ with comparison:
                         marker=dict(color=site_color, size=7),
                         name=f'{inspect_site} median',
                         customdata=grouped[['n','bin_left']].to_numpy(),
-                        hovertemplate='CARB bin: %{customdata[1]:.0f}–' + str(bin_width) +
-                                      ' above starting value<br>Backyard median: %{y:.1f}<br>Hours: %{customdata[0]:.0f}<extra></extra>'
+                        hovertemplate='CARB bin starts at %{customdata[1]:.0f}<br>Backyard median: %{y:.1f}<br>Matched hours: %{customdata[0]:.0f}<extra></extra>'
                     ))
                     st.caption(f'Each bin spans {bin_width:g} {unit_label} of CARB concentration; only bins with at least 25 matched hours are shown. The shaded band describes variation, not a confidence interval.')
                 else:
